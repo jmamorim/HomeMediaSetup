@@ -1,0 +1,4 @@
+---
+collections:
+  - name: ansible.posix       # firewalld
+  - name: community.general   # sefcontext

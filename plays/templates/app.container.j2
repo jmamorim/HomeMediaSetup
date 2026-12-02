@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+[Unit]
+Description={{ item.value.description }}
+{% for dep in item.value.after | default([]) %}
+Wants={{ dep }}.service
+After={{ dep }}.service
+{% endfor %}
+
+[Container]
+ContainerName={{ item.key }}
+Image={{ item.value.image }}
+AutoUpdate=registry
+Network={{ media_network }}.network
+{% for port in item.value.ports %}
+PublishPort={{ port }}
+{% endfor %}
+{% for key, value in (item.value.env | default({})).items() %}
+Environment={{ key }}={{ value }}
+{% endfor %}
+{% for volume in item.value.volumes %}
+Volume={{ volume }}
+{% endfor %}
+
+[Service]
+Restart=always
+# First start pulls the image; give it time on a slow connection.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

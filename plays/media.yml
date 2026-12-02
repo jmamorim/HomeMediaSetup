@@ -1,0 +1,134 @@
+---
+# Run Machine-Setup on the host first: it installs Podman, enables lingering,
+# creates the Quadlet directory and joins the tailnet. This playbook only adds
+# what the media stack needs on top.
+
+- name: Prepare storage and firewall for the media stack
+  hosts: media_servers
+  become: true
+
+  tasks:
+    - name: Look up the container user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ container_user }}"
+
+    - name: Check lingering is enabled
+      ansible.builtin.stat:
+        path: "/var/lib/systemd/linger/{{ container_user }}"
+      register: media_linger
+
+    - name: Require Machine-Setup to have run
+      ansible.builtin.assert:
+        that: media_linger.stat.exists
+        fail_msg: "Lingering is off for {{ container_user }}. Run Machine-Setup on this host first."
+
+    - name: Install SELinux tooling and firewalld
+      ansible.builtin.dnf:
+        name: [policycoreutils-python-utils, firewalld]
+        state: present
+
+    - name: Enable firewalld
+      ansible.builtin.systemd_service:
+        name: firewalld
+        enabled: true
+        state: started
+
+    - name: Create storage directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ container_user }}"
+        group: "{{ container_user }}"
+        mode: "0775"
+      loop: >-
+        {{ [media_root, appdata_dir, data_dir]
+           + (data_subdirs | map('regex_replace', '^', data_dir ~ '/') | list)
+           + (media_apps | dict2items | map(attribute='value.volumes') | flatten
+              | select('match', appdata_dir) | map('split', ':') | map('first') | list) }}
+
+    # Label once with container_file_t instead of :z on volumes —
+    # :z relabels the whole library on every container start, which gets slow.
+    - name: Persist SELinux container label on storage
+      community.general.sefcontext:
+        target: "{{ media_root }}(/.*)?"
+        setype: container_file_t
+        state: present
+      notify: Apply SELinux label
+
+    - name: Open app ports on the LAN
+      ansible.posix.firewalld:
+        port: "{{ item.1.split(':')[0] }}/{{ 'udp' if item.1.endswith('/udp') else 'tcp' }}"
+        zone: public
+        permanent: true
+        immediate: true
+        state: enabled
+      loop: "{{ media_apps | dict2items | subelements('value.ports') }}"
+      loop_control:
+        label: "{{ item.0.key }} {{ item.1 }}"
+      when: firewall_open_lan_ports | bool
+
+  handlers:
+    - name: Apply SELinux label
+      ansible.builtin.command: "restorecon -R {{ media_root }}"
+      changed_when: true
+
+- name: Deploy the media apps as rootless Podman Quadlets
+  hosts: media_servers
+  become: false
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ container_uid }}"
+
+  tasks:
+    - name: Ensure the Quadlet directory exists
+      ansible.builtin.file:
+        path: "{{ quadlet_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Define the shared container network
+      ansible.builtin.template:
+        src: media.network.j2
+        dest: "{{ quadlet_dir }}/{{ media_network }}.network"
+        mode: "0644"
+
+    - name: Render a Quadlet unit for each app
+      ansible.builtin.template:
+        src: app.container.j2
+        dest: "{{ quadlet_dir }}/{{ item.key }}.container"
+        mode: "0644"
+      loop: "{{ media_apps | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: media_quadlets
+
+    - name: Reload systemd so Quadlet regenerates the services
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+
+    - name: Restart apps whose unit changed
+      ansible.builtin.systemd_service:
+        name: "{{ item.item.key }}.service"
+        state: restarted
+        scope: user
+      loop: "{{ media_quadlets.results | selectattr('changed') | list }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    # Starting a service makes Podman pull its image on first run.
+    - name: Ensure all apps are running
+      ansible.builtin.systemd_service:
+        name: "{{ item.key }}.service"
+        state: started
+        scope: user
+      loop: "{{ media_apps | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Enable daily image auto-updates
+      ansible.builtin.systemd_service:
+        name: podman-auto-update.timer
+        enabled: true
+        state: started
+        scope: user
