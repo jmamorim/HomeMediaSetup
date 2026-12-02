@@ -1,0 +1,37 @@
+---
+# User that will own and run the containers. Rootless Podman runs everything
+# under this account -- there is no daemon and no privileged group.
+container_user: "{{ ansible_user }}"
+
+# Where compose files and Quadlet units live, under the user's home.
+# Rootless containers cannot write to /srv without extra work, so keeping
+# state in $HOME avoids a whole class of permission problems.
+container_subdir: containers
+
+# Run rootless (recommended) or as root.
+rootless: true
+
+# Install the podman-docker shim so `docker` on the CLI calls podman.
+# Handy if you have muscle memory or scripts that say docker.
+install_docker_shim: true
+
+# Enable the user-level Podman API socket. Needed by docker-compose and
+# anything else speaking the Docker API. podman-compose does not need it.
+enable_podman_socket: true
+
+# Lowest port rootless containers may bind. Default on Linux is 1024, so
+# a rootless container cannot publish :80 or :443 without this.
+unprivileged_port_start: 80
+
+# Registries searched for unqualified image names. Debian and Ubuntu ship
+# this empty, which makes `podman run nginx` fail outright.
+registries:
+  - docker.io
+  - ghcr.io
+  - quay.io
+
+# Public key of the operator running these playbooks, authorized on every
+# bootstrapped host so later ansible-playbook runs can connect over it
+# instead of whatever got the box reachable in the first place. Override
+# with -e if your key lives somewhere else.
+operator_ssh_pubkey_path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"

@@ -7,15 +7,17 @@ Podman containers, managed by systemd through Quadlets.
 Jellyseerr (request) → Sonarr / Radarr → Prowlarr (indexers) → qBittorrent → /srv/media → Jellyfin
 ```
 
-The host itself (user, SSH, Tailscale, Podman, lingering) is prepared by the separate
-**Machine-Setup** project. This playbook only adds what the media stack needs on top.
+Two playbooks, run in order:
+1. `plays/machine-setup.yml` prepares the host: SSH hardening, Tailscale, rootless Podman and
+   lingering. It's reused from the Machine-Setup project.
+2. `plays/media.yml` sets up storage and the firewall, then deploys the apps.
 
 ## Decisions
 
 | Area | Choice |
 |---|---|
 | OS | Rocky Linux 9 (Rocky 10 needs x86-64-v3/AVX2, which most Pentiums lack) |
-| Host setup | Machine-Setup, not repeated here |
+| Host setup | `plays/machine-setup.yml`, reused from Machine-Setup |
 | Containers | Rootless Podman as the login user (same as Machine-Setup), one Quadlet `.container` per app |
 | Networking | All apps share the `media` Podman network and reach each other by name |
 | Storage | One root, `/srv`. Downloads and library share one filesystem, so imports are instant moves |
@@ -26,8 +28,11 @@ The host itself (user, SSH, Tailscale, Podman, lingering) is prepared by the sep
 ## Layout
 
 ```
-hosts.yml                    the server's IP and SSH user
-group_vars/media_servers.yml all settings, including the app list (media_apps) and their images
+hosts.yml                    the server's IP and SSH user, and its groups
+group_vars/all.yml           Podman host settings (container user, registries, socket)
+group_vars/media_servers.yml media stack settings, including the app list (media_apps) and their images
+host_vars/media-server.yml   vaulted Tailscale auth key (created from the .example)
+plays/machine-setup.yml      host prep: SSH, Tailscale, rootless Podman
 plays/media.yml              play 1: storage, SELinux, firewall · play 2: deploy Quadlets
 plays/templates/app.container.j2   one template renders every app's Quadlet
 plays/templates/media.network.j2   the shared container network
@@ -37,12 +42,17 @@ To add an app, add an entry to `media_apps`.
 
 ## Run
 
-1. Install Rocky Linux 9 on the server and run **Machine-Setup** against it.
+1. Install Rocky Linux 9 on the server, create your sudo user and run `ssh-copy-id` to it.
 2. `ansible-galaxy collection install -r requirements.yml`
 3. Edit `hosts.yml` (IP, user) and `timezone` in `group_vars/media_servers.yml`.
-4. `ansible-playbook plays/media.yml --ask-become-pass`
+4. Create a Tailscale auth key, then
+   ```
+   cd host_vars && cp media-server.yml.example media-server.yml && ansible-vault encrypt media-server.yml
+   ```
+5. `ansible-playbook plays/machine-setup.yml --ask-become-pass --ask-vault-pass`
+6. `ansible-playbook plays/media.yml --ask-become-pass`
 
-Re-running is safe. If Machine-Setup hasn't run (lingering is off), the first play stops with a
+Re-running is safe. If machine-setup hasn't run (lingering is off), `media.yml` stops with a
 message saying so.
 
 ## Wiring the apps (once, in their web UIs)

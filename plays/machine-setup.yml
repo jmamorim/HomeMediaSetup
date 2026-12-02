@@ -1,0 +1,411 @@
+---
+- name: Bootstrap fresh nodes onto tailnet
+  hosts: bootstrap
+  become: true
+
+  tasks:
+    - name: Verify a tailnet auth key was provided
+      ansible.builtin.assert:
+        that: tailscale_authkey is defined
+        fail_msg: >-
+          tailscale_authkey is not set for {{ inventory_hostname }} -- define
+          it in that host's vaulted host_vars file.
+
+    - name: Authorize the operator ssh key for {{ ansible_user }}
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        key: "{{ lookup('file', operator_ssh_pubkey_path) }}"
+        state: present
+
+    - name: Disable ssh password authentication
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?PasswordAuthentication\b.*'
+        line: 'PasswordAuthentication no'
+      notify: Restart sshd
+
+    - name: Disable root ssh login
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^#?PermitRootLogin\b.*'
+        line: 'PermitRootLogin no'
+      notify: Restart sshd
+
+    - name: Apply sshd changes now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Read the effective sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Confirm password auth and root login are actually disabled
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in sshd_effective.stdout | lower"
+          - "'permitrootlogin no' in sshd_effective.stdout | lower"
+        fail_msg: >-
+          sshd's effective config still allows password auth or root login on
+          {{ inventory_hostname }} -- look for a cloud-init (or other)
+          drop-in under /etc/ssh/sshd_config.d/ that overrides sshd_config.
+
+    - name: Install Tailscale
+      ansible.builtin.shell: curl -fsSL https://tailscale.com/install.sh | sh
+      args:
+        creates: /usr/sbin/tailscaled
+
+    - name: Enable and start tailscaled
+      ansible.builtin.systemd:
+        name: tailscaled
+        state: started
+        enabled: true
+
+    - name: Check current tailnet status
+      ansible.builtin.command: tailscale status --json
+      register: tailscale_status
+      changed_when: false
+      failed_when: false
+
+    - name: Join the tailnet
+      when: >-
+        (tailscale_status.stdout | default('{}') | from_json).BackendState
+        | default('') != 'Running'
+      ansible.builtin.command: >-
+        tailscale up --authkey={{ tailscale_authkey }} --ssh
+        --hostname={{ inventory_hostname }}
+      changed_when: true
+      no_log: true
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.systemd:
+        name: sshd
+        state: restarted
+
+- name: Prepare rootless Podman container hosts
+  hosts: containers
+  become: true
+ 
+  vars:
+    pkg_mgr: "{{ ansible_facts['pkg_mgr'] }}"
+    user_home: "/home/{{ container_user }}"
+    container_root: "/home/{{ container_user }}/{{ container_subdir | default('containers') }}"
+    config_dir: "/home/{{ container_user }}/.config/containers"
+    quadlet_dir: "/home/{{ container_user }}/.config/containers/systemd"
+ 
+  tasks:
+    # Keyed on pkg_mgr rather than os_family: derivative distros often report
+    # an os_family Ansible does not recognise, but the package manager binary
+    # is always detected correctly.
+    - name: Verify the package manager is supported
+      ansible.builtin.assert:
+        that: pkg_mgr in ['pacman', 'apt', 'dnf', 'yum']
+        fail_msg: "Unsupported package manager: {{ pkg_mgr }}"
+ 
+    - name: Show what we detected
+      ansible.builtin.debug:
+        msg: >-
+          {{ ansible_facts['distribution'] }}
+          {{ ansible_facts['distribution_version'] }} ({{ pkg_mgr }})
+ 
+    # ------------------------------------------------------------------
+    # Packages
+    #
+    # netavark + aardvark-dns are the current network stack and give
+    # containers DNS resolution by name on user-defined networks.
+    # fuse-overlayfs, slirp4netns and passt are what make rootless work.
+    # ------------------------------------------------------------------
+ 
+    - name: Install Podman (Arch family)
+      when: pkg_mgr == 'pacman'
+      community.general.pacman:
+        name:
+          - podman
+          - podman-compose
+          - netavark
+          - aardvark-dns
+          - fuse-overlayfs
+          - slirp4netns
+          - passt
+        state: present
+        update_cache: true
+ 
+    # Ubuntu/Debian's own repos ship a Podman too old for Quadlet (needs
+    # 4.4+) and without netavark/aardvark-dns as packages at all. The
+    # Kubic (openSUSE Build Service) repo is upstream Podman's own
+    # recommended source for a current build on Debian family --
+    # https://podman.io/docs/installation#debian.
+    - name: Ensure the apt keyrings directory exists
+      when: pkg_mgr == 'apt'
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    # The "stable" OBS project has gone unmaintained -- podman, netavark and
+    # aardvark-dns haven't been rebuilt there in years and are no longer
+    # published for Ubuntu at all. "unstable" is the actively maintained
+    # project despite the name, and is what upstream now points to.
+    - name: Remove the old (stable, now-broken) Kubic apt repository, if present
+      when: pkg_mgr == 'apt'
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [signed-by=/etc/apt/keyrings/devel-kubic-libcontainers-stable.asc]
+          https://download.opensuse.org/repositories/devel:kubic:libcontainers:stable/xUbuntu_{{
+          ansible_facts['distribution_version'] }}/ /
+        filename: devel-kubic-libcontainers-stable
+        state: absent
+        update_cache: false
+
+    - name: Remove the old (stable, now-broken) Kubic repo keyring, if present
+      when: pkg_mgr == 'apt'
+      ansible.builtin.file:
+        path: /etc/apt/keyrings/devel-kubic-libcontainers-stable.asc
+        state: absent
+
+    - name: Add the Kubic (current Podman) repo GPG key
+      when: pkg_mgr == 'apt'
+      ansible.builtin.get_url:
+        url: >-
+          https://download.opensuse.org/repositories/devel:kubic:libcontainers:unstable/xUbuntu_{{
+          ansible_facts['distribution_version'] }}/Release.key
+        dest: /etc/apt/keyrings/devel-kubic-libcontainers-unstable.asc
+        mode: "0644"
+
+    - name: Add the Kubic (current Podman) apt repository
+      when: pkg_mgr == 'apt'
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [signed-by=/etc/apt/keyrings/devel-kubic-libcontainers-unstable.asc]
+          https://download.opensuse.org/repositories/devel:kubic:libcontainers:unstable/xUbuntu_{{
+          ansible_facts['distribution_version'] }}/ /
+        filename: devel-kubic-libcontainers-unstable
+        state: present
+        update_cache: false
+
+    # ansible.builtin.apt's own update_cache treats ANY configured repo
+    # erroring (e.g. an unrelated pre-existing broken third-party repo)
+    # as fatal, even though plain `apt-get update` exits 0 and just warns
+    # for that one repo. Refresh via command instead so unrelated repo
+    # trouble on the host doesn't block installing our own packages.
+    - name: Refresh the apt cache
+      when: pkg_mgr == 'apt'
+      ansible.builtin.apt: get update
+      changed_when: false
+
+    - name: Install Podman (Debian family)
+      when: pkg_mgr == 'apt'
+      ansible.builtin.apt:
+        name:
+          - podman
+          - netavark
+          - aardvark-dns
+          - fuse-overlayfs
+          - slirp4netns
+          - uidmap
+          - dbus-user-session
+        state: present
+        update_cache: false
+
+    # Not in Ubuntu 22.04's default repos, and unused by this project
+    # (deployment is Quadlet + podman_image, not compose files) --
+    # best-effort, same as the RHEL branch below.
+    - name: Install podman-compose (Debian family)
+      when: pkg_mgr == 'apt'
+      ansible.builtin.apt:
+        name: podman-compose
+        state: present
+      failed_when: false
+ 
+    - name: Install Podman (RedHat family)
+      when: pkg_mgr in ['dnf', 'yum']
+      block:
+        # podman-compose is not in the base repos on RHEL rebuilds -- it
+        # lives in EPEL. Best-effort: RHEL proper needs a different setup,
+        # and podman 5 has a built-in `podman compose` anyway.
+        - name: Enable EPEL
+          ansible.builtin.dnf:
+            name: epel-release
+            state: present
+          failed_when: false
+ 
+        - name: Install Podman core packages
+          ansible.builtin.dnf:
+            name:
+              - podman
+              - netavark
+              - aardvark-dns
+              - fuse-overlayfs
+              - passt
+            state: present
+ 
+        - name: Install podman-compose
+          ansible.builtin.dnf:
+            name: podman-compose
+            state: present
+          failed_when: false
+ 
+    - name: Install the docker CLI shim
+      when: install_docker_shim | default(true) | bool
+      ansible.builtin.package:
+        name: podman-docker
+        state: present
+      failed_when: false
+ 
+    - name: Confirm podman is now installed
+      ansible.builtin.command: podman --version
+      register: podman_check
+      changed_when: false
+ 
+    # ------------------------------------------------------------------
+    # Rootless prerequisites
+    # ------------------------------------------------------------------
+ 
+    - name: Look up the container user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ container_user }}"
+ 
+    - name: Store the uid
+      ansible.builtin.set_fact:
+        container_uid: "{{ ansible_facts['getent_passwd'][container_user][1] }}"
+ 
+    # Rootless Podman maps container uids onto a range of host uids allocated
+    # to the user. Without an entry here, every rootless command fails with
+    # "no subuid ranges found".
+    - name: Ensure subuid range exists
+      ansible.builtin.lineinfile:
+        path: /etc/subuid
+        regexp: "^{{ container_user }}:"
+        line: "{{ container_user }}:100000:65536"
+        create: true
+        mode: "0644"
+      register: subuid
+ 
+    - name: Ensure subgid range exists
+      ansible.builtin.lineinfile:
+        path: /etc/subgid
+        regexp: "^{{ container_user }}:"
+        line: "{{ container_user }}:100000:65536"
+        create: true
+        mode: "0644"
+      register: subgid
+ 
+    - name: Check for existing Podman storage
+      ansible.builtin.stat:
+        path: "{{ user_home }}/.local/share/containers/storage"
+      register: podman_storage
+ 
+    # Only needed when ranges change under storage that already exists.
+    # On a fresh host there is nothing to migrate.
+    - name: Reset Podman's uid mapping if ranges changed
+      when:
+        - subuid.changed or subgid.changed
+        - podman_storage.stat.exists
+      become_user: "{{ container_user }}"
+      ansible.builtin.command: podman system migrate
+      changed_when: true
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ container_uid }}"
+ 
+    # Without lingering, the user's systemd instance is torn down at logout
+    # and every container stops with it. This is the most common reason
+    # rootless containers appear to die at random.
+    - name: Enable lingering so containers survive logout
+      ansible.builtin.command: "loginctl enable-linger {{ container_user }}"
+      args:
+        creates: "/var/lib/systemd/linger/{{ container_user }}"
+ 
+    - name: Allow rootless containers to bind low ports
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_unprivileged_port_start
+        value: "{{ unprivileged_port_start | default(80) }}"
+        sysctl_file: /etc/sysctl.d/99-podman.conf
+        reload: true
+ 
+    - name: Raise kernel limits for containers
+      ansible.posix.sysctl:
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
+        sysctl_file: /etc/sysctl.d/99-podman.conf
+        reload: true
+      loop:
+        - { name: fs.inotify.max_user_instances, value: "512" }
+        - { name: fs.inotify.max_user_watches, value: "524288" }
+        - { name: vm.max_map_count, value: "262144" }
+      failed_when: false
+ 
+    # ------------------------------------------------------------------
+    # User-level configuration
+    # ------------------------------------------------------------------
+ 
+    - name: Create config and project directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ container_user }}"
+        group: "{{ container_user }}"
+        mode: "0755"
+      loop:
+        - "{{ config_dir }}"
+        - "{{ quadlet_dir }}"
+        - "{{ container_root }}"
+ 
+    - name: Configure image registries
+      ansible.builtin.copy:
+        dest: "{{ config_dir }}/registries.conf"
+        owner: "{{ container_user }}"
+        group: "{{ container_user }}"
+        mode: "0644"
+        content: |
+          unqualified-search-registries = [{{ registries | 
+          default(['docker.io', 'ghcr.io', 'quay.io']) | map('to_json') | join(', ') }}]
+ 
+    - name: Configure Podman defaults
+      ansible.builtin.copy:
+        dest: "{{ config_dir }}/containers.conf"
+        owner: "{{ container_user }}"
+        group: "{{ container_user }}"
+        mode: "0644"
+        content: |
+          [containers]
+          # journald keeps logs under journal rotation, so containers cannot
+          # fill the disk the way Docker's unbounded json-file driver does.
+          log_driver = "journald"
+          log_size_max = 10485760
+ 
+          [engine]
+          network_backend = "netavark"
+ 
+    - name: Enable the Podman API socket
+      when: enable_podman_socket | default(true) | bool
+      become_user: "{{ container_user }}"
+      ansible.builtin.systemd:
+        name: podman.socket
+        state: started
+        enabled: true
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ container_uid }}"
+ 
+    # ------------------------------------------------------------------
+    # Verify
+    # ------------------------------------------------------------------
+ 
+    - name: Check rootless Podman works
+      become_user: "{{ container_user }}"
+      ansible.builtin.command: podman info --format '{{ "{{" }}.Host.Security.Rootless{{ "}}" }}'
+      register: podman_rootless
+      changed_when: false
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ container_uid }}"
+ 
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "{{ podman_check.stdout }} on 
+            {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+          - "Rootless: {{ podman_rootless.stdout }}"
+          - "Projects: {{ container_root }}"
+          - "Quadlet units: {{ quadlet_dir }}"
+ 

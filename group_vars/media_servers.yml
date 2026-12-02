@@ -2,9 +2,8 @@
 timezone: Etc/UTC                 # TODO: e.g. Europe/Lisbon
 
 # ---------------------------------------------------------------- container user
-# Same convention as Machine-Setup: containers run rootless as the login user.
+# container_user comes from group_vars/all.yml (shared with machine-setup.yml).
 # uid/home are read from the host by the first play (getent).
-container_user: "{{ ansible_user }}"
 container_uid: "{{ getent_passwd[container_user][1] }}"
 container_home: "{{ getent_passwd[container_user][4] }}"
 quadlet_dir: "{{ container_home }}/.config/containers/systemd"

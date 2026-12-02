@@ -1,5 +1,5 @@
 ---
-# Run Machine-Setup on the host first: it installs Podman, enables lingering,
+# Run plays/machine-setup.yml first: it installs Podman, enables lingering,
 # creates the Quadlet directory and joins the tailnet. This playbook only adds
 # what the media stack needs on top.
 
@@ -21,7 +21,7 @@
     - name: Require Machine-Setup to have run
       ansible.builtin.assert:
         that: media_linger.stat.exists
-        fail_msg: "Lingering is off for {{ container_user }}. Run Machine-Setup on this host first."
+        fail_msg: "Lingering is off for {{ container_user }}. Run plays/machine-setup.yml first."
 
     - name: Install SELinux tooling and firewalld
       ansible.builtin.dnf:
