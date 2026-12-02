@@ -28,9 +28,8 @@ Two playbooks, run in order:
 ## Layout
 
 ```
-hosts.yml                    the server's IP and SSH user, and its groups
-group_vars/all.yml           Podman host settings (container user, registries, socket)
-group_vars/media_servers.yml media stack settings, including the app list (media_apps) and their images
+hosts.yml                    the server's IP and SSH user
+group_vars/all.yml           all settings: Podman host (user, registries) and the media stack (media_apps, images)
 host_vars/media-server.yml   vaulted Tailscale auth key (created from the .example)
 plays/machine-setup.yml      host prep: SSH, Tailscale, rootless Podman
 plays/media.yml              play 1: storage, SELinux, firewall · play 2: deploy Quadlets
@@ -44,7 +43,7 @@ To add an app, add an entry to `media_apps`.
 
 1. Install Rocky Linux 9 on the server, create your sudo user and run `ssh-copy-id` to it.
 2. `ansible-galaxy collection install -r requirements.yml`
-3. Edit `hosts.yml` (IP, user) and `timezone` in `group_vars/media_servers.yml`.
+3. Edit `hosts.yml` (IP, user) and `timezone` in `group_vars/all.yml`.
 4. Create a Tailscale auth key, then
    ```
    cd host_vars && cp media-server.yml.example media-server.yml && ansible-vault encrypt media-server.yml

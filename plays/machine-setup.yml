@@ -1,6 +1,6 @@
 ---
 - name: Bootstrap fresh nodes onto tailnet
-  hosts: bootstrap
+  hosts: all
   become: true
 
   tasks:
@@ -83,7 +83,7 @@
         state: restarted
 
 - name: Prepare rootless Podman container hosts
-  hosts: containers
+  hosts: all
   become: true
  
   vars:

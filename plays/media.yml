@@ -4,7 +4,7 @@
 # what the media stack needs on top.
 
 - name: Prepare storage and firewall for the media stack
-  hosts: media_servers
+  hosts: all
   become: true
 
   tasks:
@@ -74,7 +74,7 @@
       changed_when: true
 
 - name: Deploy the media apps as rootless Podman Quadlets
-  hosts: media_servers
+  hosts: all
   become: false
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ container_uid }}"
