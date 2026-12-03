@@ -74,20 +74,4 @@ message saying so.
 | Jellyfin | `:8096` | Libraries `/data/tv` and `/data/movies` |
 | Seerr | `:5055` | Sign in with Jellyfin (`http://jellyfin:8096`), add Sonarr and Radarr with their API keys |
 
-## Day to day (as the login user on the server)
-
-```
-systemctl --user status sonarr
-journalctl --user -u sonarr -f
-podman ps
-```
-
-## Older CPUs
-
-Sonarr, Radarr, Prowlarr and Jellyfin run on .NET. From .NET 11, .NET won't start on CPUs without
-SSE4.2/POPCNT (pre-2008 chips such as the Core 2 / Pentium Dual-Core line). Current images still
-work there. When an update stops an app from starting (`journalctl --user -u <app>` shows a missing
-instruction set error), pin that app's image in `media_apps` to the last tag that worked. The
-long-term fix is newer hardware: change the IP in `hosts.yml` and re-run both playbooks.
-
 Licensed under the [MIT License](LICENSE).
