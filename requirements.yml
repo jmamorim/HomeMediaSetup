@@ -1,4 +1,7 @@
 ---
+# Pinned to the last series that still support ansible-core 2.16 (see requirements.txt).
 collections:
   - name: ansible.posix       # firewalld
+    version: ">=2.0.0,<3.0.0"
   - name: community.general   # sefcontext
+    version: ">=11.0.0,<12.0.0"

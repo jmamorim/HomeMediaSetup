@@ -1,5 +1,5 @@
 ---
 # Copy to media-server.yml, fill in, then encrypt:
 #   cp media-server.yml.example media-server.yml && ansible-vault encrypt media-server.yml
-# The encrypted file is safe to commit.
+# Keep the real file out of public repos (it is gitignored).
 tailscale_authkey: "tskey-auth-REPLACE_ME"

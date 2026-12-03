@@ -20,6 +20,9 @@ Environment={{ key }}={{ value }}
 {% for volume in item.value.volumes %}
 Volume={{ volume }}
 {% endfor %}
+{% for option in item.value.quadlet_options | default([]) %}
+{{ option }}
+{% endfor %}
 
 [Service]
 Restart=always

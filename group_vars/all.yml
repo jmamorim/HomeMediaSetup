@@ -37,7 +37,7 @@ registries:
 operator_ssh_pubkey_path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
 
 # ================================================================ media stack
-timezone: Etc/UTC                 # TODO: e.g. Europe/Lisbon
+timezone: Etc/UTC  # CHANGE: your tz database name, e.g. Europe/Lisbon
 
 # ---------------------------------------------------------------- container user
 # container_user is defined at the top of this file.
@@ -117,9 +117,16 @@ media_apps:
       - "{{ data_dir }}:/data:ro"
 
   jellyseerr:
-    description: Jellyseerr request portal
-    # Jellyseerr is being merged into "Seerr" — check upstream for the current image.
-    image: docker.io/fallenbagel/jellyseerr:latest
+    description: Seerr request portal
+    # Seerr replaced Jellyseerr (whose last image can't log in to current Jellyfin)
+    # and migrates Jellyseerr's config on first start. The key stays "jellyseerr"
+    # so the unit, container name and config folder carry over.
+    image: ghcr.io/seerr-team/seerr:latest
+    # Seerr runs as uid 1000 (no PUID/PGID support), so its config folder is
+    # owned by that uid instead of the login user. It also needs an init process;
+    # Podman 4.9's Quadlet has no Init= key, hence PodmanArgs.
+    config_owner: 1000
+    quadlet_options: ["PodmanArgs=--init"]
     ports: ["5055:5055"]
     env: { TZ: "{{ timezone }}" }
     after: [jellyfin, sonarr, radarr]

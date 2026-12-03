@@ -1,3 +1,7 @@
 *.retry
 *.env
 .ansible/
+.venv/
+collections/
+# Real host secrets; only the .example is public.
+host_vars/*.yml

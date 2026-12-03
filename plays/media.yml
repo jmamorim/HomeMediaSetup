@@ -18,7 +18,7 @@
         path: "/var/lib/systemd/linger/{{ container_user }}"
       register: media_linger
 
-    - name: Require Machine-Setup to have run
+    - name: Require machine-setup.yml to have run
       ansible.builtin.assert:
         that: media_linger.stat.exists
         fail_msg: "Lingering is off for {{ container_user }}. Run plays/machine-setup.yml first."
@@ -44,8 +44,27 @@
       loop: >-
         {{ [media_root, appdata_dir, data_dir]
            + (data_subdirs | map('regex_replace', '^', data_dir ~ '/') | list)
-           + (media_apps | dict2items | map(attribute='value.volumes') | flatten
+           + (media_apps | dict2items | rejectattr('value.config_owner', 'defined')
+              | map(attribute='value.volumes') | flatten
               | select('match', appdata_dir) | map('split', ':') | map('first') | list) }}
+
+    - name: Read the container user's subordinate id ranges
+      ansible.builtin.command: "grep -m1 '^{{ container_user }}:' /etc/{{ item }}"
+      loop: [subuid, subgid]
+      register: media_subids
+      changed_when: false
+
+    # Rootless Podman maps container uid N (N >= 1) to host id range_start + N - 1.
+    - name: Give apps with a fixed in-container uid their config folder
+      ansible.builtin.file:
+        path: "{{ item.value.volumes | select('match', appdata_dir) | first | split(':') | first }}"
+        state: directory
+        owner: "{{ (media_subids.results[0].stdout.split(':')[1] | int) + item.value.config_owner - 1 }}"
+        group: "{{ (media_subids.results[1].stdout.split(':')[1] | int) + item.value.config_owner - 1 }}"
+        recurse: true
+      loop: "{{ media_apps | dict2items | selectattr('value.config_owner', 'defined') }}"
+      loop_control:
+        label: "{{ item.key }}"
 
     # Label once with container_file_t instead of :z on volumes —
     # :z relabels the whole library on every container start, which gets slow.

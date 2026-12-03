@@ -11,6 +11,10 @@
           tailscale_authkey is not set for {{ inventory_hostname }} -- define
           it in that host's vaulted host_vars file.
 
+    - name: Set the hostname to the inventory name
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
     - name: Authorize the operator ssh key for {{ ansible_user }}
       ansible.posix.authorized_key:
         user: "{{ ansible_user }}"
@@ -238,8 +242,15 @@
               - netavark
               - aardvark-dns
               - fuse-overlayfs
-              - passt
             state: present
+
+        # Not in every EL release (Podman falls back to slirp4netns), so it
+        # must not fail the core install above.
+        - name: Install passt
+          ansible.builtin.dnf:
+            name: passt
+            state: present
+          failed_when: false
 
         - name: Install podman-compose
           ansible.builtin.dnf:
@@ -258,6 +269,23 @@
       ansible.builtin.command: podman --version
       register: podman_check
       changed_when: false
+
+    # EL8 boots cgroups v1, where Quadlet's --cgroups=split fails rootless
+    # (mkdir /sys/fs/cgroup/devices/user.slice/...: permission denied).
+    - name: Check the cgroup version
+      ansible.builtin.command: stat -fc %T /sys/fs/cgroup
+      register: cgroup_fs
+      changed_when: false
+
+    - name: Switch to cgroups v2
+      when: cgroup_fs.stdout != 'cgroup2fs'
+      block:
+        - name: Boot with the unified cgroup hierarchy
+          ansible.builtin.command: grubby --update-kernel=ALL --args=systemd.unified_cgroup_hierarchy=1
+          changed_when: true
+
+        - name: Reboot into cgroups v2
+          ansible.builtin.reboot:
 
     # ------------------------------------------------------------------
     # Rootless prerequisites
@@ -377,7 +405,9 @@
           log_driver = "journald"
           log_size_max = 10485760
 
-          [engine]
+          # Podman reads this key only under [network]. EL8 defaults to CNI,
+          # which lacks name resolution between containers.
+          [network]
           network_backend = "netavark"
 
     - name: Enable the Podman API socket
