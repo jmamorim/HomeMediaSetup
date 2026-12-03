@@ -90,40 +90,4 @@ work there. When an update stops an app from starting (`journalctl --user -u <ap
 instruction set error), pin that app's image in `media_apps` to the last tag that worked. The
 long-term fix is newer hardware: change the IP in `hosts.yml` and re-run both playbooks.
 
-## Low RAM (about 2 GB)
-
-The full stack uses about 1.3–2.5 GB. If the server has 2 GB, apply these in order:
-
-1. **zram.** Install `zram-generator` to get compressed swap in RAM, which is much faster than swap on disk.
-   Not in the playbook yet.
-2. **Jellyfin settings** (Dashboard). Turn off trickplay, chapter-image extraction and real-time
-   library monitoring, and schedule library scans for the night. Scans are when Jellyfin uses the most memory.
-3. **Stop Seerr when not needed** (`systemctl --user stop jellyseerr`) and request directly
-   in Sonarr/Radarr instead. Saves about 200 MB.
-4. **Transmission instead of qBittorrent.** It uses about 30–50 MB instead of 100–300 MB, and
-   Sonarr/Radarr support both. Swap the `qbittorrent` entry in `media_apps`.
-5. **Memory caps per app** (`MemoryMax=` in the Quadlet). These keep one app (usually Jellyfin
-   during a scan) from starving the rest. An app that hits its cap is killed and restarted.
-   Not in the template yet.
-
-## Example build
-
-The setup this was written for, as a reference point:
-
-- Pentium Dual-Core E5200 (no x86-64-v2, so Rocky Linux 8.10), 4 GB RAM, legacy BIOS
-- 160 GB disk: `/boot`, swap, `/` (including `/srv/appdata`); 275 GB disk: `/srv/media`
-- Clients: Jellyfin on Android TV and on a PC, remote access over Tailscale
-- The whole stack idles at about 0.8 GB RAM
-
-## Replacing the media disk
-
-To replace the media disk with a bigger one, mount it at `/srv/media` through `/etc/fstab`, copy the data over, and
-re-run `plays/media.yml` so the SELinux labels and directories are applied.
-
-## Legal
-
-This project only installs and connects open-source software. Use it for media you have the right
-to download and keep. You are responsible for what you download and for following the laws where
-you live.
-
 Licensed under the [MIT License](LICENSE).
