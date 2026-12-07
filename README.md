@@ -10,7 +10,7 @@ Seerr (request) → Sonarr / Radarr → Prowlarr (indexers) → qBittorrent → 
 Two playbooks, run in order:
 1. `plays/machine-setup.yml` prepares the host: SSH hardening, Tailscale, rootless Podman and
    lingering. On EL8 it also switches the host to cgroups v2, which rootless Quadlets need (one reboot).
-2. `plays/media.yml` sets up storage and the firewall, then deploys the apps.
+2. `plays/media.yml` sets up storage, the firewall and a Samba share for game ISOs, then deploys the apps.
 
 ## Decisions
 
@@ -22,6 +22,7 @@ Two playbooks, run in order:
 | Networking | All apps share the `media` Podman network and reach each other by name |
 | Storage | OS disk: OS and `/srv/appdata`. Media disk: `/srv/media` only, so a full media disk can't break the OS. Downloads and library share that filesystem, so imports are instant moves |
 | SELinux | Enforcing. `/srv` is labelled `container_file_t` once, with no `:z` relabel on every start |
+| Game share | `/srv/media/games` over Samba (host package, not a container: SMB needs port 445). Turn off with `samba_share_enabled: false` |
 | Updates | `podman-auto-update.timer` pulls new images daily |
 | Transcoding | None configured. Clients that support the formats (e.g. the Jellyfin Android TV app, Jellyfin Media Player) play files directly |
 
@@ -30,11 +31,12 @@ Two playbooks, run in order:
 ```
 hosts.yml                    the server's IP and SSH user
 group_vars/all.yml           all settings: Podman host (user, registries) and the media stack (media_apps, images)
-host_vars/media-server.yml   vaulted Tailscale auth key (created from the .example)
+host_vars/media-server.yml   vaulted Tailscale auth key and Samba password (created from the .example)
 plays/machine-setup.yml      host prep: SSH, Tailscale, rootless Podman
 plays/media.yml              play 1: storage, SELinux, firewall · play 2: deploy Quadlets
 plays/templates/app.container.j2   one template renders every app's Quadlet
 plays/templates/media.network.j2   the shared container network
+plays/templates/smb.conf.j2        the Samba games share
 ```
 
 To add an app, add an entry to `media_apps`. If the app runs as a fixed uid and ignores PUID/PGID (like Seerr), set `config_owner` to that uid.
@@ -53,7 +55,7 @@ To add an app, add an entry to `media_apps`. If the app runs as a fixed uid and 
    ```
    Run `source .venv/bin/activate` again in every new terminal before using `ansible-playbook`.
 3. Replace the `CHANGE` values: IP and user in `hosts.yml`, `timezone` in `group_vars/all.yml`.
-4. Create a Tailscale auth key, then
+4. Create a Tailscale auth key and pick a password for the games share, then
    ```
    cd host_vars && cp media-server.yml.example media-server.yml && ansible-vault encrypt media-server.yml
    ```
@@ -72,6 +74,7 @@ message saying so.
 | Sonarr | `:8989` | Download client `qbittorrent:8080`, category `tv`. Root folder `/data/tv` |
 | Radarr | `:7878` | Download client `qbittorrent:8080`, category `movies`. Root folder `/data/movies` |
 | Jellyfin | `:8096` | Libraries `/data/tv` and `/data/movies` |
+| Games share | `\\<server>\games` (Windows) or `smb://<server>/games` (Linux) | Log in as your `ansible_user` with `samba_password`. Point PCSX2 (or another emulator) at it |
 | Seerr | `:5055` | Sign in with Jellyfin (`http://jellyfin:8096`), add Sonarr and Radarr with their API keys |
 
 Licensed under the [MIT License](LICENSE).

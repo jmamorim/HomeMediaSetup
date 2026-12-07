@@ -58,6 +58,15 @@ data_subdirs:
   - downloads/movies
   - tv
   - movies
+  - games
+
+# ---------------------------------------------------------------- game share
+# Samba share of the games folder, for running ISOs from a PC (e.g. in PCSX2).
+# Log in as the container user with samba_password from host_vars (vaulted).
+# Jellyfin sees the same folder at /data/games (e.g. for JellyEmu).
+samba_share_enabled: true
+samba_share_name: games
+samba_share_path: "{{ data_dir }}/games"
 
 # ---------------------------------------------------------------- firewall
 # Open each app's published ports on the LAN (public zone).

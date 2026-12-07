@@ -3,3 +3,4 @@
 #   cp media-server.yml.example media-server.yml && ansible-vault encrypt media-server.yml
 # Keep the real file out of public repos (it is gitignored).
 tailscale_authkey: "tskey-auth-REPLACE_ME"
+samba_password: "REPLACE_ME"  # login for the games share (user: your ansible_user)
