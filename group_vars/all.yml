@@ -59,6 +59,17 @@ data_subdirs:
   - tv
   - movies
   - games
+  # One folder per console; JellyEmu picks the system from the folder name.
+  - games/ps1
+  - games/ps2  # for PCSX2 on a PC; JellyEmu can't play PS2
+
+# ---------------------------------------------------------------- jellyfin sqlite
+# Jellyfin's bundled SQLite (libe_sqlite3.so) uses SSE4.1, so library scans crash
+# on CPUs without it (e.g. Pentium E5200). This mounts the image's own Debian
+# SQLite over it instead. The copy is refreshed on each playbook run; between
+# runs, auto-updated images keep the last copy. Set false on SSE4.1 CPUs.
+jellyfin_use_system_sqlite: true
+jellyfin_sqlite_path: "{{ appdata_dir }}/jellyfin/libsqlite3.so"
 
 # ---------------------------------------------------------------- game share
 # Samba share of the games folder, for running ISOs from a PC (e.g. in PCSX2).
@@ -124,6 +135,11 @@ media_apps:
       - "{{ appdata_dir }}/jellyfin/config:/config"
       - "{{ appdata_dir }}/jellyfin/cache:/cache"
       - "{{ data_dir }}:/data:ro"
+    # The file mount goes here, not under volumes: everything under volumes
+    # that sits in appdata_dir gets created as a directory.
+    quadlet_options: >-
+      {{ ['Volume=' ~ jellyfin_sqlite_path ~ ':/jellyfin/libe_sqlite3.so:ro']
+         if jellyfin_use_system_sqlite | bool else [] }}
 
   jellyseerr:
     description: Seerr request portal

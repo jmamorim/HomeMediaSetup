@@ -24,6 +24,7 @@ Two playbooks, run in order:
 | SELinux | Enforcing. `/srv` is labelled `container_file_t` once, with no `:z` relabel on every start |
 | Game share | `/srv/media/games` over Samba (host package, not a container: SMB needs port 445). Turn off with `samba_share_enabled: false` |
 | Updates | `podman-auto-update.timer` pulls new images daily |
+| Jellyfin SQLite | Jellyfin's bundled SQLite needs SSE4.1, so scans crash on older CPUs. The image's own SQLite is mounted over it. Turn off with `jellyfin_use_system_sqlite: false` |
 | Transcoding | None configured. Clients that support the formats (e.g. the Jellyfin Android TV app, Jellyfin Media Player) play files directly |
 
 ## Layout

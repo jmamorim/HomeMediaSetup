@@ -176,6 +176,25 @@
         dest: "{{ quadlet_dir }}/{{ media_network }}.network"
         mode: "0644"
 
+    - name: Copy the system SQLite out of the Jellyfin image
+      ansible.builtin.shell: |
+        set -eo pipefail
+        podman image exists {{ media_apps.jellyfin.image }} || podman pull -q {{ media_apps.jellyfin.image }} >/dev/null
+        podman run --rm --network none --entrypoint cat {{ media_apps.jellyfin.image }} \
+          /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 > {{ jellyfin_sqlite_path }}.new
+        if cmp -s {{ jellyfin_sqlite_path }}.new {{ jellyfin_sqlite_path }}; then
+          rm {{ jellyfin_sqlite_path }}.new
+        else
+          mv {{ jellyfin_sqlite_path }}.new {{ jellyfin_sqlite_path }}
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: media_jellyfin_sqlite
+      changed_when: "'changed' in media_jellyfin_sqlite.stdout"
+      notify: Restart Jellyfin
+      when: jellyfin_use_system_sqlite | bool
+
     - name: Render a Quadlet unit for each app
       ansible.builtin.template:
         src: app.container.j2
@@ -215,4 +234,11 @@
         name: podman-auto-update.timer
         enabled: true
         state: started
+        scope: user
+
+  handlers:
+    - name: Restart Jellyfin
+      ansible.builtin.systemd_service:
+        name: jellyfin.service
+        state: restarted
         scope: user
